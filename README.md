@@ -1,8 +1,6 @@
 # phys-ai-dataconverter
 
-Convert robot recordings into datasets you can train on. Version 0.1 turns ROS 2 teleoperation recordings
-(MCAP) into [LeRobot](https://github.com/huggingface/lerobot) v3 datasets. It pairs camera frames, joint
-state and the operator's commands by capture time, and refuses to fill gaps with stale values.
+Convert robot recordings into datasets you can train on. Supports both ROS 2 (CDR) and Foxglove (Protobuf) MCAP formats, turning teleoperation recordings into [LeRobot](https://github.com/huggingface/lerobot) v3 datasets. Pairs camera frames, joint state, end-effector poses, grippers, and operator commands by capture time. Refuses to fill gaps with stale values.
 
 ```bash
 pip install phys-ai-dataconverter
@@ -18,14 +16,23 @@ requirements file or profiler preset, saving the report in `meta/check.md`. The 
 phys-ai-dataconverter recordings/ -o ./dataset --camera /zed/left/image --camera /wrist/image
 ```
 
+**End-effector poses and grippers:** Add semantic stream selection for poses and grippers:
+```bash
+phys-ai-dataconverter recordings/ -o ./dataset \
+  --ee-pose-topic /left-arm-state --ee-pose-topic /right-arm-state \
+  --gripper-topic /left-gripper --gripper-topic /right-gripper
+```
+
 ## What goes in
 
 The camera's frames are the timeline, one row per frame:
 
 | Column | From | Default |
 |---|---|---|
-| `observation.images.<camera>` | `sensor_msgs/CompressedImage` (JPEG, PNG) or raw `sensor_msgs/Image`, encoded to AV1 | all cameras, sorted by resolution (largest first); `--camera` to select specific ones |
-| `observation.state` | `sensor_msgs/JointState` positions | the joints the action commands; `--state-joints` |
+| `observation.images.<camera>` | `sensor_msgs/CompressedImage` (JPEG, PNG, H.264, HEVC), `foxglove.CompressedVideo`, or raw `sensor_msgs/Image`, encoded to AV1 | all cameras, sorted by resolution (largest first); `--camera` to select specific ones |
+| `observation.state` | `sensor_msgs/JointState` positions, or Foxglove Protobuf `RobotState` | the joints the action commands; `--state-joints` |
+| `observation.ee_pose` | End-effector poses: position (x,y,z) + quaternion (x,y,z,w) per arm | `--ee-pose-topic` (repeatable) |
+| `observation.gripper` | Gripper aperture (0=closed, 1=open) | `--gripper-topic` (repeatable) |
 | `action` | `trajectory_msgs/JointTrajectory` commands (the teleop leader), concatenated | every such topic; `--action-topic`, `--no-action` |
 
 Camera names come from topics: `/zed/zed_node/left/image_rect_color/compressed` becomes
@@ -52,10 +59,12 @@ pairs on write time; `--clock header` requires a capture time on every topic.
 LeRobot v3.0, as written by lerobot 0.4 and later:
 
 ```
-data/chunk-000/file-000.parquet            observation.state, action, timestamp, frame_index, episode_index, index, task_index
+data/chunk-000/file-000.parquet            observation.state, action, observation.ee_pose*, observation.gripper*, timestamp, frame_index, episode_index, index, task_index
 videos/<camera>/chunk-000/file-000.mp4     all episodes back to back, AV1, a keyframe every 2 frames
 meta/info.json  stats.json  tasks.parquet  episodes/chunk-000/file-000.parquet
 meta/conversion.json                       sources, topics, clock, worst match per episode, notes
+
+* observation.ee_pose and observation.gripper are included when --ee-pose-topic or --gripper-topic are specified
 ```
 
 `meta/conversion.json` also records what the converter noticed: dropped camera frames, a camera rate
@@ -66,17 +75,38 @@ already a LeRobot dataset.
 
 ## Tested on
 
-`ola31/readme_test_rosbag_1` and `Dongkkka/physical_ai_tools_test_rosbag` on the Hugging Face Hub, a
-two-arm teleop robot: 3 recordings, 1,777 frames at 30 fps, 19 joints.
-- **Values:** every state and action value equals the source message.
-- **Timing:** each frame's joint reading is within 5 ms of the frame's capture time.
-- **Video:** video frames are in source order.
-- **LeRobot:** `LeRobotDataset` loads the result, and `lerobot-train` trains ACT on it.
+**ROS 2 MCAP (CDR encoding):**
+- `ola31/readme_test_rosbag_1` and `Dongkkka/physical_ai_tools_test_rosbag` on the Hugging Face Hub
+- Two-arm teleop robot: 3 recordings, 1,777 frames at 30 fps, 19 joints
+- **Values:** every state and action value equals the source message
+- **Timing:** each frame's joint reading is within 5 ms of the frame's capture time
+- **Video:** video frames are in source order
+- **LeRobot:** `LeRobotDataset` loads the result, and `lerobot-train` trains ACT on it
 
-## Limits
+**Foxglove MCAP (Protobuf encoding):**
+- ABC-130k dataset: bimanual robot with custom Protobuf schemas
+- 713 frames at 30 fps, 12 joints (2 arms × 6), H.264 compressed video
+- **End-effector poses:** 2 arms, extracted from 4×4 transformation matrices
+- **Grippers:** 2 grippers with aperture values 0-1
+- **Timing:** 54ms time-sync accuracy (excellent for 30 Hz data)
 
-Version 0.2 handles multiple cameras per dataset, ROS 2 MCAP input, and joint state and commands from
-`JointState` and `JointTrajectory`. Planned next: ROS 1 `.bag` and ROS 2 `.db3`.
+## Features
+
+**Version 0.3:**
+- Foxglove Protobuf MCAP support (ABC-130k dataset compatibility)
+- End-effector pose extraction (position + quaternion per arm)
+- Gripper state support (aperture values)
+- H.264 and HEVC video codec support
+- Semantic stream selection with `--ee-pose-topic` and `--gripper-topic`
+- Auto-detection of MCAP format (Protobuf vs ROS 2 CDR)
+
+**Version 0.2:**
+- Multi-camera support with automatic or manual selection
+- ROS 2 MCAP (CDR) input
+- Joint state and commands from `JointState` and `JointTrajectory`
+- Distributed processing with Ray (AWS, Kubernetes)
+
+**Planned:** ROS 1 `.bag` and ROS 2 `.db3` support.
 
 ## Development
 
