@@ -108,6 +108,14 @@ already a LeRobot dataset.
 
 **Planned:** ROS 1 `.bag` and ROS 2 `.db3` support.
 
+## Documentation
+
+- **[ABC-130k Support Guide](ABC_130K_FOXGLOVE_SUPPORT.md)** - Complete guide for converting ABC-130k dataset
+- **[Semantic Streams Implementation](SEMANTIC_STREAMS_IMPLEMENTATION.md)** - End-effector poses and gripper support
+- **[ABC Dataset Analysis](ABC_DATASET_ANALYSIS.md)** - Data profiler report and analysis
+- **[Distributed Processing](DISTRIBUTED_PROCESSING.md)** - Scale to 100K+ episodes with Ray/AWS
+- **[Examples](examples/distributed/)** - AWS Batch, Ray, and Kubernetes examples
+
 ## Development
 
 ```bash
