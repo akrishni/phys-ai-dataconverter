@@ -25,16 +25,20 @@ from pathlib import Path
 import numpy as np
 
 from phys_ai_dataconverter.align import nearest
-from phys_ai_dataconverter.model import IMAGE, JOINT_COMMAND, JOINT_STATE, ConversionError, Stream
+from phys_ai_dataconverter.model import (
+    CARTESIAN_POSE, GRIPPER_STATE, IMAGE, JOINT_COMMAND, JOINT_STATE, ConversionError, Stream
+)
 from phys_ai_dataconverter.readers import reader_for
 
 
 @dataclass
 class Selection:
     """Which topics become which columns; taken from the first recording and applied to all."""
-    cameras: list[str]          # one or more image topics
-    state_topic: str
-    action_topics: list[str]
+    cameras: list[str]              # one or more image topics
+    state_topic: str                # joint state topic
+    action_topics: list[str]        # joint command topics
+    ee_pose_topics: list[str]       # end-effector pose topics (optional)
+    gripper_topics: list[str]       # gripper state/command topics (optional)
 
 
 @dataclass
@@ -60,6 +64,8 @@ class Episode:
     frames: dict[str, list]           # camera topic -> images in timeline order (CompressedImage | RawImage)
     state: np.ndarray                 # (n, n_state) float64
     action: np.ndarray | None         # (n, n_action) float64
+    ee_poses: np.ndarray | None       # (n, n_arms, 7) float32: position(3) + quaternion(4) per arm
+    grippers: np.ndarray | None       # (n, n_grippers) float32: aperture value per gripper
     state_names: list[str]
     action_names: list[str]
 
@@ -69,7 +75,8 @@ class Episode:
 # --------------------------------------------------------------------------- #
 
 def select(path: Path, cameras: list[str] | None, state_topic: str | None, action_topics: list[str] | None,
-           no_action: bool, pick_cameras) -> Selection:
+           no_action: bool, ee_pose_topics: list[str] | None, gripper_topics: list[str] | None,
+           pick_cameras) -> Selection:
     """Resolve the topics, defaulting from what the recording contains. `pick_cameras(path, topics)` chooses
     among several image topics (the converter passes one that prefers the highest resolution)."""
     topics = reader_for(path).list_topics(path)
@@ -107,7 +114,12 @@ def select(path: Path, cameras: list[str] | None, state_topic: str | None, actio
                               "or --no-action for a dataset without actions")
     else:
         acts = sorted(commands)
-    return Selection(cams, st, acts)
+
+    # Optional: end-effector poses and grippers
+    ee_poses = ee_pose_topics or []
+    grippers = gripper_topics or []
+
+    return Selection(cams, st, acts, ee_poses, grippers)
 
 
 # --------------------------------------------------------------------------- #
@@ -159,7 +171,12 @@ def joint_matrix(s: Stream, order: np.ndarray, names: list[str]) -> np.ndarray:
     out = np.empty((len(order), len(names)), dtype=np.float64)
     cache: dict[tuple, np.ndarray] = {}
     for row, i in enumerate(order):
-        msg_names, pos = s.values[i]
+        val = s.values[i]
+        # Handle both 2-tuple (ROS 2) and 3-tuple (ABC-130k protobuf with EE pose)
+        if len(val) == 3:
+            msg_names, pos, _ee_pose = val
+        else:
+            msg_names, pos = val
         idx = cache.get(msg_names)
         if idx is None:
             where = {n: k for k, n in enumerate(msg_names)}
@@ -179,7 +196,12 @@ def command_matrix(s: Stream, order: np.ndarray) -> tuple[list[str], np.ndarray,
     names = None
     rows, valid = [], []
     for i in order:
-        msg_names, pos = s.values[i]
+        val = s.values[i]
+        # Handle both 2-tuple (ROS 2) and 3-tuple (ABC-130k protobuf with EE pose)
+        if len(val) == 3:
+            msg_names, pos, _ee_pose = val
+        else:
+            msg_names, pos = val
         if names is None and pos is not None:
             names = list(msg_names)
         ok = pos is not None and names is not None and list(msg_names) == names and len(pos) == len(names)
@@ -202,7 +224,9 @@ def build(path: Path, sel: Selection, clock_wanted: str, state_joints: list[str]
 
     For multi-camera: all cameras must align to the primary camera's timeline. The primary camera
     (first in sel.cameras) defines the frame rate and timeline."""
-    streams = reader_for(path).read(path, {*sel.cameras, sel.state_topic, *sel.action_topics})
+    all_topics = {*sel.cameras, sel.state_topic, *sel.action_topics,
+                  *sel.ee_pose_topics, *sel.gripper_topics}
+    streams = reader_for(path).read(path, all_topics)
     cams = [streams[t] for t in sel.cameras]
     primary_cam = cams[0]
     st = streams[sel.state_topic]
@@ -284,6 +308,50 @@ def build(path: Path, sel: Selection, clock_wanted: str, state_joints: list[str]
     action = (np.concatenate([mat[a.index[keep]] for (_, mat), a in zip(act_cols, al_acts, strict=True)], axis=1)
               if act_cols else None)
 
+    # Align end-effector poses (optional)
+    ee_poses = None
+    if sel.ee_pose_topics:
+        ee_pose_cols = []
+        for ee_topic in sel.ee_pose_topics:
+            ee_stream = streams[ee_topic]
+            ee_t, ee_order = sorted_times(ee_stream, clock)
+            al_ee = nearest(cam_t, ee_t, tolerance_ns)
+
+            # Extract poses - handle both CartesianPose objects and RobotState 3-tuples
+            poses_list = []
+            for i in ee_order[al_ee.index[keep]]:
+                val = ee_stream.values[i]
+                if isinstance(val, tuple) and len(val) == 3:
+                    # ABC-130k RobotState: (joint_names, joint_pos, ee_pose)
+                    _names, _pos, ee_pose = val
+                    if ee_pose is not None:
+                        poses_list.append([*ee_pose.position, *ee_pose.orientation])
+                    else:
+                        poses_list.append([0.0] * 7)  # Fallback
+                else:
+                    # Standard CartesianPose object
+                    poses_list.append([*val.position, *val.orientation])
+
+            poses_7d = np.array(poses_list, dtype=np.float32)
+            ee_pose_cols.append(poses_7d)
+        # Stack: [N, num_arms, 7]
+        ee_poses = np.stack(ee_pose_cols, axis=1)
+
+    # Align grippers (optional)
+    grippers = None
+    if sel.gripper_topics:
+        gripper_cols = []
+        for grip_topic in sel.gripper_topics:
+            grip_stream = streams[grip_topic]
+            grip_t, grip_order = sorted_times(grip_stream, clock)
+            al_grip = nearest(cam_t, grip_t, tolerance_ns)
+            # Extract gripper values (float per timestep)
+            grip_vals = np.array([grip_stream.values[i] for i in grip_order[al_grip.index[keep]]],
+                                dtype=np.float32)
+            gripper_cols.append(grip_vals)
+        # Stack: [N, num_grippers]
+        grippers = np.stack(gripper_cols, axis=1)
+
     iv = np.diff(cam_t[keep]) / 1e6
     rep = EpisodeReport(
         source=str(path), frames=len(keep), dropped_start=first, dropped_end=len(ok) - last,
@@ -294,4 +362,4 @@ def build(path: Path, sel: Selection, clock_wanted: str, state_joints: list[str]
         camera_rate_hz=rate, camera_gaps=int((iv > 1.5e3 / fps).sum()) if len(iv) else 0,
         camera_max_gap_ms=float(iv.max()) if len(iv) else 0.0,
         write_delay_ms={s.topic: round(s.write_delay_ns() / 1e6, 3) for s in (primary_cam, st, *acts) if s.stamped()})
-    return Episode(rep, frames_dict, state, action, state_names, action_names), fps, tolerance_ns
+    return Episode(rep, frames_dict, state, action, ee_poses, grippers, state_names, action_names), fps, tolerance_ns

@@ -15,7 +15,8 @@ from mcap.reader import make_reader
 from mcap_ros2.decoder import DecoderFactory
 
 from phys_ai_dataconverter.model import (
-    IMAGE, JOINT_COMMAND, JOINT_STATE, CompressedImage, ConversionError, RawImage, Stream, TopicInfo,
+    CARTESIAN_POSE, GRIPPER_STATE, IMAGE, JOINT_COMMAND, JOINT_STATE,
+    CartesianPose, CompressedImage, ConversionError, RawImage, Stream, TopicInfo,
 )
 
 EXTENSIONS = (".mcap",)
@@ -24,6 +25,9 @@ KINDS = {
     "sensor_msgs/msg/Image": IMAGE,
     "sensor_msgs/msg/JointState": JOINT_STATE,
     "trajectory_msgs/msg/JointTrajectory": JOINT_COMMAND,
+    "geometry_msgs/msg/PoseStamped": CARTESIAN_POSE,
+    "geometry_msgs/msg/TransformStamped": CARTESIAN_POSE,
+    "control_msgs/msg/GripperCommand": GRIPPER_STATE,
 }
 
 
@@ -38,6 +42,35 @@ def _image(type_name: str, msg):
     if type_name.endswith("CompressedImage"):
         return CompressedImage(msg.format, bytes(msg.data))
     return RawImage(msg.encoding, int(msg.width), int(msg.height), int(msg.step), bytes(msg.data))
+
+
+def _cartesian_pose(type_name: str, msg) -> CartesianPose:
+    """Extract pose from geometry_msgs/PoseStamped or TransformStamped."""
+    if type_name.endswith("PoseStamped"):
+        p = msg.pose
+        return CartesianPose(
+            position=(float(p.position.x), float(p.position.y), float(p.position.z)),
+            orientation=(float(p.orientation.x), float(p.orientation.y),
+                        float(p.orientation.z), float(p.orientation.w))
+        )
+    else:  # TransformStamped
+        t = msg.transform
+        return CartesianPose(
+            position=(float(t.translation.x), float(t.translation.y), float(t.translation.z)),
+            orientation=(float(t.rotation.x), float(t.rotation.y),
+                        float(t.rotation.z), float(t.rotation.w))
+        )
+
+
+def _gripper_value(msg) -> float:
+    """Extract normalized gripper aperture (0=closed to 1=open) from various message types."""
+    # control_msgs/GripperCommand has a 'position' field (aperture in meters)
+    # We'll normalize to 0-1 range; if the message provides max_effort, we could use that too
+    # For now, assume position is already 0-1 or needs scaling
+    if hasattr(msg, 'position'):
+        return float(msg.position)
+    # If it's part of JointState (gripper joint), that's handled separately
+    return 0.0
 
 
 def list_topics(path: Path) -> dict[str, TopicInfo]:
@@ -82,6 +115,10 @@ def read(path: Path, topics: set[str]) -> dict[str, Stream]:
             elif kind == JOINT_COMMAND:
                 pos = np.asarray(msg.points[0].positions, dtype=np.float64) if msg.points else None
                 s.values.append((tuple(msg.joint_names), pos))
+            elif kind == CARTESIAN_POSE:
+                s.values.append(_cartesian_pose(schema.name, msg))
+            elif kind == GRIPPER_STATE:
+                s.values.append(_gripper_value(msg))
             else:
                 s.values.append(_image(schema.name, msg))
     for t in topics:

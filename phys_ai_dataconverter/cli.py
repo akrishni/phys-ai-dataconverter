@@ -44,6 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--action-topic", action="append", dest="action_topics",
                    help="Joint command topic; repeat for several, concatenated in order (default: all, sorted)")
     s.add_argument("--no-action", action="store_true", help="Write no action column")
+    s.add_argument("--ee-pose-topic", action="append", dest="ee_pose_topics",
+                   help="End-effector pose topic (geometry_msgs/PoseStamped); repeat for multiple arms")
+    s.add_argument("--gripper-topic", action="append", dest="gripper_topics",
+                   help="Gripper state topic; repeat for multiple grippers")
     t = p.add_argument_group("timing")
     t.add_argument("--fps", type=int, help="Dataset frame rate (default: the camera's measured rate, rounded)")
     t.add_argument("--tolerance-ms", type=float,
@@ -91,7 +95,9 @@ def main(argv: list[str] | None = None) -> int:
         report = convert(files, a.output, ConvertOptions(
             cameras=a.cameras, camera_keys=a.camera_keys, state_topic=a.state_topic,
             state_joints=[j.strip() for j in a.state_joints.split(",")] if a.state_joints else None,
-            action_topics=a.action_topics, no_action=a.no_action, task=a.task, fps=a.fps,
+            action_topics=a.action_topics, no_action=a.no_action,
+            ee_pose_topics=a.ee_pose_topics, gripper_topics=a.gripper_topics,
+            task=a.task, fps=a.fps,
             tolerance_ms=a.tolerance_ms, clock=a.clock, output_format=a.output_format, vcodec=a.vcodec,
             crf=a.crf, robot_type=a.robot_type, overwrite=a.overwrite), log=log)
     except ConversionError as exc:

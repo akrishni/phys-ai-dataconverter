@@ -149,18 +149,26 @@ def scalar_stats(x: np.ndarray, integer: bool) -> dict:
 
 def write(root: Path, *, fps: int, camera_keys: list[str], resolutions: dict[str, list[int]], vcodec: str, task: str,
           robot_type: str | None, state_names: list[str], action_names: list[str],
+          has_ee_poses: bool, num_ee_pose_arms: int, has_grippers: bool, num_grippers: int,
           episodes: list[dict], image_stats: dict[str, dict], provenance: dict) -> None:
     """Write everything except the videos (already written by VideoWriter instances).
 
-    `episodes`: per episode {"state": (n, k) array, "action": (n, m) array or None, "video_from_s": {key: float}}.
+    `episodes`: per episode {"state": (n, k) array, "action": (n, m) array or None, "ee_poses": (n, m, 7) or None,
+                              "grippers": (n, g) or None, "video_from_s": {key: float}}.
     `image_stats`: per camera key.
     """
     n_total = sum(len(e["state"]) for e in episodes)
     has_action = bool(action_names)
 
     # ---- data table ------------------------------------------------------------------
-    cols: dict[str, list] = {k: [] for k in ("observation.state", "action", "timestamp", "frame_index",
-                                              "episode_index", "index", "task_index")}
+    col_names = ["observation.state", "action", "timestamp", "frame_index",
+                 "episode_index", "index", "task_index"]
+    if has_ee_poses:
+        col_names.append("observation.ee_pose")
+    if has_grippers:
+        col_names.append("observation.gripper")
+    cols: dict[str, list] = {k: [] for k in col_names}
+
     spans = []
     index = 0
     for ei, e in enumerate(episodes):
@@ -168,6 +176,11 @@ def write(root: Path, *, fps: int, camera_keys: list[str], resolutions: dict[str
         cols["observation.state"] += e["state"].astype(np.float32).tolist()
         if has_action:
             cols["action"] += e["action"].astype(np.float32).tolist()
+        if has_ee_poses:
+            # Flatten [N, num_arms, 7] -> list of lists
+            cols["observation.ee_pose"] += e["ee_poses"].reshape(n, -1).astype(np.float32).tolist()
+        if has_grippers:
+            cols["observation.gripper"] += e["grippers"].astype(np.float32).tolist()
         cols["timestamp"] += (np.arange(n) / fps).astype(np.float32).tolist()
         cols["frame_index"] += list(range(n))
         cols["episode_index"] += [ei] * n
@@ -178,6 +191,10 @@ def write(root: Path, *, fps: int, camera_keys: list[str], resolutions: dict[str
     table = {"observation.state": pa.array(cols["observation.state"], type=pa.list_(pa.float32()))}
     if has_action:
         table["action"] = pa.array(cols["action"], type=pa.list_(pa.float32()))
+    if has_ee_poses:
+        table["observation.ee_pose"] = pa.array(cols["observation.ee_pose"], type=pa.list_(pa.float32()))
+    if has_grippers:
+        table["observation.gripper"] = pa.array(cols["observation.gripper"], type=pa.list_(pa.float32()))
     for k, dt in INDEX_FEATURES:
         table[k] = pa.array(cols[k], type=pa.float32() if dt == "float32" else pa.int64())
     data_path = root / "data" / "chunk-000" / "file-000.parquet"
@@ -197,6 +214,15 @@ def write(root: Path, *, fps: int, camera_keys: list[str], resolutions: dict[str
     features["observation.state"] = {"dtype": "float32", "shape": [len(state_names)], "names": state_names}
     if has_action:
         features["action"] = {"dtype": "float32", "shape": [len(action_names)], "names": action_names}
+    if has_ee_poses:
+        # Store as flattened [num_arms * 7] with names like arm_0.x, arm_0.y, ..., arm_0.qw, arm_1.x, ...
+        ee_names = []
+        for i in range(num_ee_pose_arms):
+            ee_names += [f"arm_{i}.{c}" for c in ["x", "y", "z", "qx", "qy", "qz", "qw"]]
+        features["observation.ee_pose"] = {"dtype": "float32", "shape": [num_ee_pose_arms * 7], "names": ee_names}
+    if has_grippers:
+        gripper_names = [f"gripper_{i}" for i in range(num_grippers)]
+        features["observation.gripper"] = {"dtype": "float32", "shape": [num_grippers], "names": gripper_names}
     for k, dt in INDEX_FEATURES:
         features[k] = {"dtype": dt, "shape": [1], "names": None}
     info = {
@@ -218,6 +244,10 @@ def write(root: Path, *, fps: int, camera_keys: list[str], resolutions: dict[str
     stats["observation.state"] = vector_stats(np.asarray(cols["observation.state"], dtype=np.float64))
     if has_action:
         stats["action"] = vector_stats(np.asarray(cols["action"], dtype=np.float64))
+    if has_ee_poses:
+        stats["observation.ee_pose"] = vector_stats(np.asarray(cols["observation.ee_pose"], dtype=np.float64))
+    if has_grippers:
+        stats["observation.gripper"] = vector_stats(np.asarray(cols["observation.gripper"], dtype=np.float64))
     for k, dt in INDEX_FEATURES:
         stats[k] = scalar_stats(np.asarray(cols[k]), integer=dt == "int64")
     (meta / "stats.json").write_text(json.dumps(stats, indent=4))
@@ -275,6 +305,12 @@ def write(root: Path, *, fps: int, camera_keys: list[str], resolutions: dict[str
 
         # Per-episode stats
         per = {"observation.state": vector_stats(e["state"])}
+        if has_action:
+            per["action"] = vector_stats(e["action"])
+        if has_ee_poses:
+            per["observation.ee_pose"] = vector_stats(e["ee_poses"].reshape(n, -1))
+        if has_grippers:
+            per["observation.gripper"] = vector_stats(e["grippers"])
         if has_action:
             per["action"] = vector_stats(e["action"])
         per["timestamp"] = scalar_stats(np.arange(n) / fps, integer=False)

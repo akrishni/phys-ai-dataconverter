@@ -20,7 +20,18 @@ class Decoder:
     def __call__(self, img: CompressedImage | RawImage) -> np.ndarray:
         if isinstance(img, RawImage):
             return decode_raw(img)
-        codec = "png" if "png" in img.format.lower() else "mjpeg"
+
+        # Determine codec from format string
+        fmt = img.format.lower()
+        if "png" in fmt:
+            codec = "png"
+        elif "h264" in fmt or "h.264" in fmt:
+            codec = "h264"
+        elif "hevc" in fmt or "h265" in fmt or "h.265" in fmt:
+            codec = "hevc"
+        else:
+            codec = "mjpeg"  # Default for JPEG
+
         if codec not in self._ctx:
             self._ctx[codec] = av.CodecContext.create(codec, "r")
         frames = self._ctx[codec].decode(av.Packet(img.data))

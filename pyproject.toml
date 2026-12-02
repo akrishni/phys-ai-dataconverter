@@ -30,6 +30,7 @@ dependencies = [
     "phys-ai-dataprofiler>=0.4.0",   # --check profiles the output with it (MP4 support arrived in 0.4.0)
     "mcap>=1.0",
     "mcap-ros2-support>=0.5",        # decodes ROS 2 (CDR) messages from the definitions in the file
+    "protobuf>=3.20",                 # Protobuf support for Foxglove MCAP files (ABC-130k)
     "av>=12",                        # PyAV: decodes camera images, encodes the output video
     "numpy",
     "pyarrow>=14",

@@ -16,6 +16,8 @@ import numpy as np
 IMAGE = "image"                  # values: CompressedImage | RawImage
 JOINT_STATE = "joint_state"      # values: (joint names tuple, positions float64 array)
 JOINT_COMMAND = "joint_command"  # values: (joint names tuple, positions float64 array, or None if no point)
+CARTESIAN_POSE = "cartesian_pose"  # values: CartesianPose (position + orientation)
+GRIPPER_STATE = "gripper_state"    # values: float (gripper aperture, 0=closed to 1=open)
 
 
 class ConversionError(RuntimeError):
@@ -35,6 +37,17 @@ class RawImage:
     height: int
     step: int            # bytes per row
     data: bytes
+
+
+@dataclass(frozen=True)
+class CartesianPose:
+    """3D pose: position and orientation in Cartesian space.
+
+    Can represent end-effector pose, object pose, or any 6-DOF transform.
+    Stored as position (xyz) + quaternion (xyzw).
+    """
+    position: tuple[float, float, float]              # (x, y, z) in meters
+    orientation: tuple[float, float, float, float]    # quaternion (x, y, z, w)
 
 
 @dataclass

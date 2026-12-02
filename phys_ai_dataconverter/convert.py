@@ -34,6 +34,8 @@ class ConvertOptions:
     action_topics: list[str] | None = None    # joint command topics, concatenated in this order
     state_joints: list[str] | None = None     # joints for observation.state; None = the commanded joints
     no_action: bool = False
+    ee_pose_topics: list[str] | None = None   # end-effector pose topics (optional)
+    gripper_topics: list[str] | None = None   # gripper state topics (optional)
     task: str = "teleoperation"
     fps: int | None = None                    # None: the camera's measured rate, rounded
     tolerance_ms: float | None = None         # None: half a frame interval
@@ -116,7 +118,8 @@ def convert(inputs: list[str | Path], output: str | Path, opts: ConvertOptions |
             raise ConversionError(f"{out} is not empty and is not a {opts.output_format} dataset; refusing to delete it")
         shutil.rmtree(out)
 
-    sel = ep_mod.select(paths[0], opts.cameras, opts.state_topic, opts.action_topics, opts.no_action, _largest_cameras)
+    sel = ep_mod.select(paths[0], opts.cameras, opts.state_topic, opts.action_topics, opts.no_action,
+                        opts.ee_pose_topics, opts.gripper_topics, _largest_cameras)
     keys = []
     if opts.camera_keys:
         if len(opts.camera_keys) != len(sel.cameras):
@@ -174,7 +177,13 @@ def convert(inputs: list[str | Path], output: str | Path, opts: ConvertOptions |
                         log(f"    {p.name} ({key}): {i + 1}/{len(frames)} frames")
                 frames_per_cam[key] = decoded_frames
 
-            written.append({"state": ep.state, "action": ep.action, "video_from_s": video_from_per_cam})
+            written.append({
+                "state": ep.state,
+                "action": ep.action,
+                "ee_poses": ep.ee_poses,
+                "grippers": ep.grippers,
+                "video_from_s": video_from_per_cam
+            })
             report.episodes.append(ep.report)
             r = ep.report
             log(f"  episode {ei}: {p.name}: {r.frames} frames at {fps} fps ({r.clock} clock), "
@@ -191,9 +200,17 @@ def convert(inputs: list[str | Path], output: str | Path, opts: ConvertOptions |
         videos = {}
 
         _notes(report)
+        # Determine ee_pose and gripper dimensions
+        has_ee_poses = any(e["ee_poses"] is not None for e in written)
+        num_ee_pose_arms = written[0]["ee_poses"].shape[1] if has_ee_poses else 0
+        has_grippers = any(e["grippers"] is not None for e in written)
+        num_grippers = written[0]["grippers"].shape[1] if has_grippers else 0
+
         writer_mod.write(
             tmp, fps=fps, camera_keys=keys, resolutions=report.resolutions, vcodec=opts.vcodec, task=opts.task,
             robot_type=opts.robot_type, state_names=report.state_names, action_names=report.action_names,
+            has_ee_poses=has_ee_poses, num_ee_pose_arms=num_ee_pose_arms,
+            has_grippers=has_grippers, num_grippers=num_grippers,
             episodes=written, image_stats=image_stats_per_cam,
             provenance={"converter": f"phys-ai-dataconverter {__version__}", **asdict(report),
                         "total_frames": report.total_frames})
