@@ -208,7 +208,7 @@ phys-ai-dataconverter recordings/ -o dataset \
    - No breaking changes to existing datasets
 
 ### Test Dataset Available
-- Location: `/Users/akrishniyer/pers_workspace/abc_test/`
+- Location: `../abc_test/` (relative to repository root)
 - Contains: ABC-130k test episode + converted LeRobot dataset
 - Test script: `test_dataset.py` (6/6 tests passing)
 
@@ -392,7 +392,7 @@ git push origin main v0.3.2
 
 ### Testing ABC-130k
 ```bash
-cd /Users/akrishniyer/pers_workspace/abc_test
+cd ../abc_test  # Test directory with sample data
 python test_dataset.py  # 6/6 tests
 ```
 
