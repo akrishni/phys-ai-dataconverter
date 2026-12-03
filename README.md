@@ -1,5 +1,10 @@
 # phys-ai-dataconverter
 
+[![PyPI version](https://badge.fury.io/py/phys-ai-dataconverter.svg)](https://pypi.org/project/phys-ai-dataconverter/)
+[![Tests](https://github.com/akrishni/phys-ai-dataconverter/actions/workflows/tests.yml/badge.svg)](https://github.com/akrishni/phys-ai-dataconverter/actions/workflows/tests.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+
 Convert robot recordings into datasets you can train on. Supports both ROS 2 (CDR) and Foxglove (Protobuf) MCAP formats, turning teleoperation recordings into [LeRobot](https://github.com/huggingface/lerobot) v3 datasets. Pairs camera frames, joint state, end-effector poses, grippers, and operator commands by capture time. Refuses to fill gaps with stale values.
 
 ```bash
